@@ -248,6 +248,7 @@ namespace _ZARCHIVE
 	{
 		static inline uint32_t kMagic = 0x169f52d6;
 		static inline uint32_t kVersion1 = 0x61bf3a01; // also acts as an extended magic
+		static inline uint32_t kVersionKYL4 = 0x4b594c34; // "KYL4": LZ4 blocks
 
 		struct OffsetInfo
 		{
@@ -256,7 +257,7 @@ namespace _ZARCHIVE
 
 			bool IsWithinValidRange(uint64_t fileSize) const
 			{
-				return (offset + size) <= fileSize;
+				return offset <= fileSize && size <= fileSize - offset;
 			}
 		};
 

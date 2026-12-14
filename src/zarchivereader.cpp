@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include <zstd.h>
+#include <lz4.h>
 #include <cassert>
 
 static uint64_t _istream_getFileSize(std::istream& stream)
@@ -14,6 +15,7 @@ static uint64_t _istream_getFileSize(std::istream& stream)
 
 static bool _istream_readBytes(std::istream& stream, uint64_t offset, void* buffer, uint32_t size)
 {
+	stream.clear();
 	stream.seekg(offset, std::ios_base::beg);
 	stream.read((char*)buffer, size);
 	return stream.gcount() == size;
@@ -51,7 +53,7 @@ ZArchiveReader* ZArchiveReader::OpenFromStream(std::unique_ptr<std::istream>&& s
 	// validate footer
 	if (footer.magic != _ZARCHIVE::Footer::kMagic)
 		return nullptr;
-	if (footer.version != _ZARCHIVE::Footer::kVersion1)
+	if (footer.version != _ZARCHIVE::Footer::kVersion1 && footer.version != _ZARCHIVE::Footer::kVersionKYL4)
 		return nullptr;
 	if (footer.totalSize != fileSize)
 		return nullptr;
@@ -95,6 +97,7 @@ ZArchiveReader* ZArchiveReader::OpenFromStream(std::unique_ptr<std::istream>&& s
 	// todo
 
 	ZArchiveReader* cfs = new ZArchiveReader(std::move(stream), std::move(offsetRecords), std::move(nameTable), std::move(fileTree), footer.sectionCompressedData.offset, footer.sectionCompressedData.size);
+	cfs->m_lz4 = footer.version == _ZARCHIVE::Footer::kVersionKYL4;
 	return cfs;
 }
 
@@ -351,6 +354,8 @@ bool ZArchiveReader::LoadBlock(CacheBlock* block)
 	if (!_istream_readBytes(*m_stream, offset, m_blockDecompressionBuffer.data(), compressedSize))
 		return false;
 	// decompress
+	if (m_lz4)
+		return LZ4_decompress_safe((const char*)m_blockDecompressionBuffer.data(), (char*)block->data, (int)compressedSize, (int)_ZARCHIVE::COMPRESSED_BLOCK_SIZE) == (int)_ZARCHIVE::COMPRESSED_BLOCK_SIZE;
 	size_t outputSize = ZSTD_decompress(block->data, _ZARCHIVE::COMPRESSED_BLOCK_SIZE, m_blockDecompressionBuffer.data(), compressedSize);
 	return outputSize == _ZARCHIVE::COMPRESSED_BLOCK_SIZE;
 }
@@ -358,7 +363,7 @@ bool ZArchiveReader::LoadBlock(CacheBlock* block)
 // returns empty view on failure
 std::string_view ZArchiveReader::GetName(const std::vector<uint8_t>& nameTable, uint32_t nameOffset)
 {
-	if (nameOffset == 0x7FFFFFFF || nameOffset > nameTable.size())
+	if (nameOffset == 0x7FFFFFFF || nameOffset >= nameTable.size())
 		return "";
 	// parse header
 	uint16_t nameLength = nameTable[nameOffset] & 0x7F;
@@ -367,7 +372,7 @@ std::string_view ZArchiveReader::GetName(const std::vector<uint8_t>& nameTable, 
 		// extended 2-byte length
 		if (nameOffset + 1 >= nameTable.size())
 			return "";
-		nameLength |= ((uint16_t)nameTable[nameOffset] << 7);
+		nameLength |= ((uint16_t)nameTable[nameOffset + 1] << 7);
 		nameOffset += 2;
 	}
 	else

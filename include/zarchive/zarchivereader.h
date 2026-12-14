@@ -83,4 +83,5 @@ private:
 	uint64_t m_blockCount;
 
 	std::vector<uint8_t> m_blockDecompressionBuffer;
+	bool m_lz4 = false;
 };
